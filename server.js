@@ -117,6 +117,56 @@ async function weatherText() {
       clearTimeout(timer);
     }
   }
+  console.error("weather: Open-Meteo failed:", lastErr && lastErr.message);
+  // Fallback: National Weather Service (keyless; Open-Meteo appears to reject
+  // or stall datacenter IPs, NWS is built for programmatic access).
+  const text = await nwsWeatherText();
+  weatherCache = { at: Date.now(), text };
+  return text;
+}
+
+async function fetchJson(url, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms || 12000);
+  try {
+    const r = await fetch(url, {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "wally-glasses-bridge (Kyle Baker)", Accept: "application/geo+json" }
+    });
+    if (!r.ok) throw new Error("http " + r.status + " for " + url);
+    return await r.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function nwsWeatherText() {
+  let lastErr;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const pts = await fetchJson(`https://api.weather.gov/points/${LAT},${LON}`);
+      const fc = await fetchJson(pts.properties.forecast);
+      const periods = fc.properties.periods || [];
+      if (!periods.length) throw new Error("nws: no forecast periods");
+      const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+      let hi = null, lo = null;
+      for (const p of periods) {
+        const d = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(p.startTime));
+        if (d !== todayStr) continue;
+        if (p.isDaytime) hi = hi === null ? p.temperature : Math.max(hi, p.temperature);
+        else lo = lo === null ? p.temperature : Math.min(lo, p.temperature);
+      }
+      const p0 = periods[0];
+      let text = `${PLACE}: ${Math.round(p0.temperature)}°F and ${String(p0.shortForecast || "").toLowerCase()}.`;
+      if (hi !== null && lo !== null) text += ` High ${Math.round(hi)}°, low ${Math.round(lo)}° today.`;
+      else if (hi !== null) text += ` High ${Math.round(hi)}° today.`;
+      else if (lo !== null) text += ` Low ${Math.round(lo)}° tonight.`;
+      return text;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  console.error("weather: NWS failed:", lastErr && lastErr.message);
   throw lastErr;
 }
 
