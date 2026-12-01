@@ -50,15 +50,23 @@ const MAX_ANSWER_CHARS = 480; // lens fits ~5 lines/page; keep answers to ~2 pag
 const QUESTIONS = {
   urgent: "Anything urgent for Kyle right now — mail, alerts, or anything waiting on him?",
   today: "What's on Kyle's plate today?",
+  deliveries: "What packages are arriving for Kyle today, or are out for delivery?",
   canes: "Carolina Hurricanes — latest score, or the game on now.",
+  printers: "What are Kyle's 3D printers doing right now — printing, progress, or idle?",
   watches: "Any restock or watch hits for Kyle — Transformers figures or other tracked items back in stock at retail?",
+  deals: "Any notable price drops or deals on Kyle's wish list right now?",
+  payday: "When is Kyle's next payday, and what is planned against his $250 hobby budget?",
   status: "Bridge status — is Wally reachable from the glasses?"
 };
 
 const DEMO_ANSWERS = {
   urgent: "Demo answer: the bridge has no live mail or alert feed yet, so this is not a real check. Once the bridge is wired to Kyle's live data, the single most urgent thing appears here.",
   canes: "Demo answer: no live score feed is wired to the bridge yet, so this is not a real result. A live score source is the next wiring step for this question.",
-  watches: "Demo answer: Kyle's standing watches are not checked from the bridge yet, so this is not a real check. When wired, only real hits at retail appear here."
+  watches: "Demo answer: Kyle's standing watches are not checked from the bridge yet, so this is not a real check. When wired, only real hits at retail appear here.",
+  deliveries: "No delivery feed has reached the bridge yet, so this isn't a real check. When the feed is live, today's arrivals appear here.",
+  printers: "No printer feed has reached the bridge yet, so this isn't a real check. When the feed is live, print status appears here.",
+  deals: "No deals feed has reached the bridge yet, so this isn't a real check. When the feed is live, the best current wish-list drops appear here.",
+  payday: "No payday feed has reached the bridge yet, so this isn't a real check. When the feed is live, the next payday and its plan appear here."
 };
 
 function clamp(text) {
@@ -176,7 +184,7 @@ async function nwsWeatherText() {
    glasses-ready texts and POSTs them to /feed every ~30 minutes.
    The bridge only stores and serves them; no private credentials live here. */
 
-const FEEDS = { urgent: null, today: null, watches: null }; // { text, at }
+const FEEDS = { urgent: null, today: null, watches: null, deliveries: null, payday: null, deals: null, printers: null }; // { text, at }
 const FEED_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 
 function freshFeed(name) {
@@ -307,7 +315,7 @@ async function askWally(promptId) {
       console.error("canes: NHL lookup failed:", e && e.message);
     }
   }
-  if (promptId === "urgent" || promptId === "watches") {
+  if (["urgent", "watches", "deliveries", "payday", "deals", "printers"].includes(promptId)) {
     const feed = freshFeed(promptId);
     if (feed) return clamp(feed);
   }
