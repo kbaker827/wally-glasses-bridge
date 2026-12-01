@@ -96,22 +96,28 @@ async function weatherText() {
     "https://api.open-meteo.com/v1/forecast?latitude=" + LAT + "&longitude=" + LON +
     "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min" +
     "&temperature_unit=fahrenheit&timezone=" + encodeURIComponent(TZ);
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 6000);
-  try {
-    const r = await fetch(url, { signal: ctrl.signal });
-    if (!r.ok) throw new Error("weather " + r.status);
-    const j = await r.json();
-    const cur = Math.round(j.current.temperature_2m);
-    const cond = WMO[j.current.weather_code] || "—";
-    const hi = Math.round(j.daily.temperature_2m_max[0]);
-    const lo = Math.round(j.daily.temperature_2m_min[0]);
-    const text = `${PLACE}: ${cur}°F and ${cond}. High ${hi}°, low ${lo}° today.`;
-    weatherCache = { at: Date.now(), text };
-    return text;
-  } finally {
-    clearTimeout(timer);
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const r = await fetch(url, { signal: ctrl.signal });
+      if (!r.ok) throw new Error("weather " + r.status);
+      const j = await r.json();
+      const cur = Math.round(j.current.temperature_2m);
+      const cond = WMO[j.current.weather_code] || "—";
+      const hi = Math.round(j.daily.temperature_2m_max[0]);
+      const lo = Math.round(j.daily.temperature_2m_min[0]);
+      const text = `${PLACE}: ${cur}°F and ${cond}. High ${hi}°, low ${lo}° today.`;
+      weatherCache = { at: Date.now(), text };
+      return text;
+    } catch (e) {
+      lastErr = e;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  throw lastErr;
 }
 
 /* ---------------- Live local answers ---------------- */
