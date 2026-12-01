@@ -1,0 +1,1 @@
+{"description":"Wally glasses app bridge relay for the Meta Ray-Ban Display companion app","engines":{"node":">=18"},"main":"server.js","name":"wally-glasses-bridge","private":true,"scripts":{"start":"node server.js"},"type":"commonjs","version":"1.0.0"}
