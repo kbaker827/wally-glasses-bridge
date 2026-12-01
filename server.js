@@ -36,6 +36,7 @@ const http = require("http");
 
 const PORT = process.env.PORT || 8787;
 const KEY = process.env.WALLY_KEY || ""; // set this before public exposure
+const FEED_KEY = process.env.WALLY_FEED_KEY || ""; // protects POST /feed only; never used by the glasses page
 const LLM_KEY = process.env.WALLY_LLM_API_KEY || "";
 const LLM_MODEL = process.env.WALLY_LLM_MODEL || "claude-haiku-4-5";
 const TZ = process.env.WALLY_TZ || "America/New_York";
@@ -170,6 +171,69 @@ async function nwsWeatherText() {
   throw lastErr;
 }
 
+/* ---------------- Phase 3: pushed data feeds ----------------
+   Muse (running on Kyle's side, with his connectors) composes short
+   glasses-ready texts and POSTs them to /feed every ~30 minutes.
+   The bridge only stores and serves them; no private credentials live here. */
+
+const FEEDS = { urgent: null, today: null, watches: null }; // { text, at }
+const FEED_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+
+function freshFeed(name) {
+  const f = FEEDS[name];
+  if (!f || Date.now() - f.at > FEED_MAX_AGE_MS) return null;
+  return f.text;
+}
+
+/* ---------------- Phase 3: Canes via the public NHL API ---------------- */
+
+let canesCache = { at: 0, text: "" };
+
+async function canesAnswer() {
+  if (Date.now() - canesCache.at < 5 * 60 * 1000 && canesCache.text) return canesCache.text;
+  const j = await fetchJson("https://api-web.nhle.com/v1/club-schedule/CAR/week/now", 12000);
+  const games = j.games || [];
+  if (!games.length) throw new Error("nhl: no games in window");
+  const fmtET = new Intl.DateTimeFormat("en-US", {
+    timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true
+  });
+  const isCar = (t) => t && t.abbrev === "CAR";
+  const describe = (g) => {
+    const home = g.homeTeam || {}, away = g.awayTeam || {};
+    const opp = isCar(home) ? (away.abbrev || "???") : (home.abbrev || "???");
+    const vsAt = isCar(home) ? "vs" : "at";
+    return { opp, vsAt, home, away };
+  };
+  let text = "";
+  const live = games.find((g) => g.gameState === "LIVE" || g.gameState === "CRIT");
+  if (live) {
+    const { opp, home, away } = describe(live);
+    const carScore = isCar(home) ? home.score : away.score;
+    const oppScore = isCar(home) ? away.score : home.score;
+    const per = live.periodDescriptor ? `, period ${live.periodDescriptor.number}` : "";
+    text = `Canes ${carScore}, ${opp} ${oppScore} — game on now${per}.`;
+  } else {
+    const finals = games.filter((g) => g.gameState === "FINAL" || g.gameState === "OFF");
+    const next = games.find((g) => g.gameState === "FUT" || g.gameState === "PRE");
+    const parts = [];
+    if (finals.length) {
+      const g = finals[finals.length - 1];
+      const { opp, home, away } = describe(g);
+      const carScore = isCar(home) ? home.score : away.score;
+      const oppScore = isCar(home) ? away.score : home.score;
+      parts.push(`Last game: Canes ${carScore}, ${opp} ${oppScore} (${carScore > oppScore ? "win" : "loss"}).`);
+    }
+    if (next) {
+      const { opp, vsAt } = describe(next);
+      parts.push(`Next: Canes ${vsAt} ${opp}, ${fmtET.format(new Date(next.startTimeUTC))}.`);
+    }
+    text = parts.join(" ");
+  }
+  if (!text) throw new Error("nhl: nothing to say");
+  canesCache = { at: Date.now(), text };
+  return clamp(text);
+}
+
 /* ---------------- Live local answers ---------------- */
 
 function statusAnswer() {
@@ -187,7 +251,8 @@ async function todayAnswer() {
   } catch (e) {
     text += "Weather lookup failed just now, so no forecast with this one.";
   }
-  text += " Your calendar and reminders aren't wired to the bridge yet — that's the next data feed for this question.";
+  const cal = freshFeed("today");
+  text += cal ? " " + cal : " Your calendar and reminders aren't wired to the bridge yet — that's the next data feed for this question.";
   return clamp(text);
 }
 
@@ -235,6 +300,17 @@ async function askWally(promptId) {
   if (promptId === "status") return statusAnswer();
   if (promptId === "today") return todayAnswer();
   if (!QUESTIONS[promptId]) return "I don't have that one yet.";
+  if (promptId === "canes") {
+    try {
+      return await canesAnswer();
+    } catch (e) {
+      console.error("canes: NHL lookup failed:", e && e.message);
+    }
+  }
+  if (promptId === "urgent" || promptId === "watches") {
+    const feed = freshFeed(promptId);
+    if (feed) return clamp(feed);
+  }
   if (LLM_KEY) {
     try {
       return await askLLM(promptId);
@@ -262,12 +338,43 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
 
   if (req.method === "GET" && url.pathname === "/health") {
+    const feedAge = {};
+    for (const k of Object.keys(FEEDS)) {
+      feedAge[k] = FEEDS[k] ? Math.round((Date.now() - FEEDS[k].at) / 60000) : null;
+    }
     return sendJson(res, 200, {
       ok: true,
       mode: LLM_KEY ? "live" : "demo-fallback",
       llm: Boolean(LLM_KEY),
+      feedKey: Boolean(FEED_KEY),
+      feedsAgeMin: feedAge,
       time: nowParts()
     });
+  }
+
+  if (req.method === "POST" && url.pathname === "/feed") {
+    if (!FEED_KEY) return sendJson(res, 503, { error: "feed key not configured" });
+    if (req.headers["x-wally-feed-key"] !== FEED_KEY) {
+      return sendJson(res, 401, { error: "unauthorized" });
+    }
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(body || "{}");
+        const updated = [];
+        for (const k of Object.keys(FEEDS)) {
+          if (typeof parsed[k] === "string" && parsed[k].trim()) {
+            FEEDS[k] = { text: parsed[k].trim().slice(0, 1000), at: Date.now() };
+            updated.push(k);
+          }
+        }
+        return sendJson(res, 200, { ok: true, updated });
+      } catch (e) {
+        return sendJson(res, 400, { error: "bad request" });
+      }
+    });
+    return;
   }
 
   if (url.pathname === "/ask" && (req.method === "GET" || req.method === "POST")) {
@@ -301,4 +408,4 @@ const server = http.createServer(async (req, res) => {
   return sendJson(res, 404, { error: "not found" });
 });
 
-server.listen(PORT, () => console.log(`Wally bridge (phase 2) listening on :${PORT} — LLM ${LLM_KEY ? "live" : "not configured (demo fallback)"}`));
+server.listen(PORT, () => console.log(`Wally bridge (phase 3) listening on :${PORT} — LLM ${LLM_KEY ? "live" : "not configured (demo fallback)"}, feed key ${FEED_KEY ? "set" : "not set"}`));
