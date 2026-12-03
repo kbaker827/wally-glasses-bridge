@@ -50,6 +50,7 @@ const MAX_ANSWER_CHARS = 480; // lens fits ~5 lines/page; keep answers to ~2 pag
 
 const QUESTIONS = {
   urgent: "Anything urgent for Kyle right now — mail, alerts, or anything waiting on him?",
+  replies: "Any replies waiting for Kyle on Messenger — especially from the Superion seller on Marketplace?",
   today: "What's on Kyle's plate today?",
   deliveries: "What packages are arriving for Kyle today, or are out for delivery?",
   canes: "Carolina Hurricanes — latest score, or the game on now.",
@@ -62,6 +63,7 @@ const QUESTIONS = {
 
 const DEMO_ANSWERS = {
   urgent: "Demo answer: the bridge has no live mail or alert feed yet, so this is not a real check. Once the bridge is wired to Kyle's live data, the single most urgent thing appears here.",
+  replies: "No replies feed has reached the bridge yet, so this isn't a real check. When the feed is live, Messenger replies waiting on Kyle appear here.",
   canes: "Demo answer: no live score feed is wired to the bridge yet, so this is not a real result. A live score source is the next wiring step for this question.",
   watches: "Demo answer: Kyle's standing watches are not checked from the bridge yet, so this is not a real check. When wired, only real hits at retail appear here.",
   deliveries: "No delivery feed has reached the bridge yet, so this isn't a real check. When the feed is live, today's arrivals appear here.",
@@ -185,7 +187,7 @@ async function nwsWeatherText() {
    glasses-ready texts and POSTs them to /feed every ~30 minutes.
    The bridge only stores and serves them; no private credentials live here. */
 
-const FEEDS = { urgent: null, today: null, watches: null, deliveries: null, payday: null, deals: null, printers: null }; // { text, at }
+const FEEDS = { urgent: null, replies: null, today: null, watches: null, deliveries: null, payday: null, deals: null, printers: null }; // { text, at }
 const FEED_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 
 function freshFeed(name) {
@@ -316,7 +318,7 @@ async function askWally(promptId) {
       console.error("canes: NHL lookup failed:", e && e.message);
     }
   }
-  if (["urgent", "watches", "deliveries", "payday", "deals", "printers"].includes(promptId)) {
+  if (["urgent", "replies", "watches", "deliveries", "payday", "deals", "printers"].includes(promptId)) {
     const feed = freshFeed(promptId);
     if (feed) return clamp(feed);
   }
